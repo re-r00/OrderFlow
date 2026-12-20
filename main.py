@@ -7,14 +7,17 @@ from orders import (
     PAYMENT_METHODS,
     add_order,
     build_order_item,
+    cancel_order,
     change_order_status,
     create_order,
     display_order_details,
     display_order_list,
     display_order_report,
     find_order_by_id,
+    get_cancellation_payment_message,
     load_orders,
     save_orders,
+    validate_order_cancellation,
 )
 from products import (
     display_products,
@@ -36,6 +39,7 @@ def show_menu():
     print("3. Utwórz zamówienie")
     print("4. Zmień status zamówienia")
     print("5. Raport zamówień")
+    print("6. Anuluj zamówienie")
     print("0. Zakończ")
     print("-" * 44)
 
@@ -214,6 +218,54 @@ def handle_status_change():
     print(f'Status zamówienia {order["id"]} zmieniono na {new_status}.\n')
 
 
+def handle_order_cancellation():
+    try:
+        order_id = input("Podaj ID zamówienia do anulowania: ").strip()
+    except (EOFError, KeyboardInterrupt):
+        print("\nZakończono bez anulowania zamówienia.\n")
+        return
+
+    if not is_valid_identifier(order_id, "ORD"):
+        print("ID zamówienia powinno mieć format ORD-0001.\n")
+        return
+
+    orders = load_orders()
+    order = find_order_by_id(orders, order_id)
+    if order is None:
+        print("Nie znaleziono zamówienia.\n")
+        return
+
+    try:
+        validate_order_cancellation(order)
+    except ValueError as error:
+        print(f"{error}\n")
+        return
+
+    print(f'Zamówienie: {order["id"]}, aktualny status: {order["status"]}')
+    try:
+        confirmation = input("Czy anulować zamówienie? Wpisz TAK, aby potwierdzić: ")
+    except (EOFError, KeyboardInterrupt):
+        print("\nZakończono bez anulowania zamówienia.\n")
+        return
+    if confirmation.strip().upper() != "TAK":
+        print("Zakończono bez anulowania zamówienia.\n")
+        return
+
+    try:
+        cancelled_order = cancel_order(order)
+        payment_message = get_cancellation_payment_message(order)
+    except ValueError as error:
+        print(f"{error}\n")
+        return
+
+    updated_orders = [cancelled_order if record is order else record for record in orders]
+    save_orders(updated_orders)
+    print(f'Anulowano zamówienie {order["id"]}.')
+    if payment_message:
+        print(payment_message)
+    print()
+
+
 def handle_order_report():
     """Obsługuje wyświetlenie podsumowania zamówień."""
     show_section("RAPORT ZAMÓWIEŃ", 50)
@@ -228,6 +280,7 @@ def main():
         "3": handle_order_creation,
         "4": handle_status_change,
         "5": handle_order_report,
+        "6": handle_order_cancellation,
     }
 
     while True:
