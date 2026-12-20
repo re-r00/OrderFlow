@@ -1,5 +1,7 @@
 """Podstawowe operacje na zamówieniach."""
 
+from datetime import datetime, timedelta
+
 from customers import get_customer_name
 from products import format_price
 from storage import load_json, save_json
@@ -102,6 +104,60 @@ def change_order_status(order, new_status):
         raise ValueError("Statusu zamówienia anulowanego nie można zmienić.")
 
     order["status"] = normalized_status
+
+
+def validate_order_cancellation(order, now=None):
+    status = order.get("status")
+    if status not in KNOWN_ORDER_STATUSES:
+        raise ValueError("Zamówienie ma nieznany lub brakujący status.")
+    if status in ("SHIPPED", "DELIVERED", "CANCELLED"):
+        raise ValueError(f"Nie można anulować zamówienia w statusie {status}.")
+    if status == "NEW":
+        return
+
+    try:
+        created_at = datetime.fromisoformat(order.get("created_at"))
+    except (TypeError, ValueError) as error:
+        raise ValueError("Zamówienie ma niepoprawną datę utworzenia.") from error
+
+    current_time = get_current_datetime() if now is None else now
+    if created_at.tzinfo is not None or current_time.tzinfo is not None:
+        raise ValueError("Daty zamówienia i bieżący czas muszą być lokalne, bez strefy czasowej.")
+
+    elapsed = current_time - created_at
+    if elapsed < timedelta(0):
+        raise ValueError("Data utworzenia zamówienia wskazuje przyszłość. Sprawdź dane zamówienia.")
+
+    limit_minutes = 30 if status == "PAID" else 15
+    if elapsed > timedelta(minutes=limit_minutes):
+        raise ValueError(
+            f"Przekroczono limit {limit_minutes} minut od utworzenia "
+            f"zamówienia dla statusu {status}."
+        )
+
+
+def cancel_order(order, now=None):
+    validate_order_cancellation(order, now)
+    return {**order, "status": "CANCELLED"}
+
+
+def get_cancellation_payment_message(order):
+    payment_method = order.get("payment_method")
+    if payment_method not in PAYMENT_METHODS:
+        raise ValueError("Zamówienie ma nieznaną lub brakującą metodę płatności.")
+    if payment_method == "CASH_ON_DELIVERY":
+        return None
+
+    if order.get("status") == "PAID":
+        return (
+            f"Wymagany ręczny zwrot środków za płatność {payment_method}. "
+            "OrderFlow nie wykonuje automatycznego zwrotu."
+        )
+    return (
+        f"Jeżeli zamówienie zostało opłacone metodą {payment_method}, "
+        "wymagany jest ręczny zwrot środków. "
+        "OrderFlow nie wykonuje automatycznego zwrotu."
+    )
 
 
 def sort_orders_by_date(orders, descending=True):
